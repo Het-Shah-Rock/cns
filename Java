@@ -1,0 +1,531 @@
+```
+/*
+Comprehensive explanations (brief) and Java implementations for:
+1) Euclidean theorem / algorithms (gcd, extended gcd, multiplicative inverse)
+2) Chinese Remainder Theorem (CRT) for add/sub/mul/div
+3) Caesar cipher
+4) Monoalphabetic substitution cipher
+5) Transposition: Rail Fence
+6) Playfair cipher
+7) Hill cipher (2x2)
+8) Vigenère cipher
+9) Vernam cipher (one-time pad)
+10) Diffie–Hellman using Sockets (demo)
+11) RSA using Sockets (demo)
+
+NOTE: These implementations are educational. Do NOT use for real security-sensitive systems.
+*/
+
+// ---------------------------
+// 1) Euclidean Algorithms
+// ---------------------------
+/*
+Explanation (3-4 lines):
+The Euclidean algorithm computes gcd(a,b) by repeated division: a = b*q + r, then replace (a,b) <- (b,r) until r=0. The extended Euclidean algorithm outputs coefficients x,y such that ax + by = gcd(a,b). Using the extended algorithm we obtain the multiplicative inverse of a modulo m when gcd(a,m)=1: a * a^{-1} ≡ 1 (mod m).
+Key formulas / table:
+a = b*q + r
+b = r*q2 + r2
+...
+When r_k = 0, gcd = previous remainder.
+Extended: track (x,y) updates to satisfy ax + by = gcd.
+*/
+
+class Euclid {
+    // returns gcd
+    public static long gcd(long a, long b){
+        a = Math.abs(a); b = Math.abs(b);
+        while(b != 0){
+            long r = a % b;
+            a = b;
+            b = r;
+        }
+        return a;
+    }
+
+    // extended gcd: returns array {g, x, y} where g = ax + by
+    public static long[] extendedGcd(long a, long b){
+        if (b == 0) return new long[]{a, 1, 0};
+        long[] prev = extendedGcd(b, a % b);
+        long g = prev[0];
+        long x1 = prev[2];
+        long y1 = prev[1] - (a / b) * prev[2];
+        return new long[]{g, x1, y1};
+    }
+
+    // multiplicative inverse of a mod m. returns -1 if inverse doesn't exist
+    public static long modInverse(long a, long m){
+        long[] res = extendedGcd(Math.floorMod(a,m), m);
+        long g = res[0];
+        long x = res[1];
+        if (g != 1) return -1;
+        long inv = Math.floorMod(x, m);
+        return inv;
+    }
+
+    // demo
+    public static void main(String[] args){
+        System.out.println("gcd(120,23) = " + gcd(120,23));
+        long[] ext = extendedGcd(120,23);
+        System.out.println("extendedGcd(120,23) => gcd="+ext[0]+", x="+ext[1]+", y="+ext[2]);
+        System.out.println("modInverse(23,120) = " + modInverse(23,120));
+    }
+}
+
+// ---------------------------
+// 2) Chinese Remainder Theorem (CRT)
+// ---------------------------
+/*
+Explanation (3-4 lines):
+CRT solves simultaneous congruences x ≡ a_i (mod n_i) when moduli n_i are pairwise coprime. The combined modulus N = Π n_i. For operations (add/sub/mul/div) on residue classes, compute residues mod each n_i, operate, then recombine with CRT. Division requires multiplicative inverse of divisor modulo each modulus.
+Key formula (standard constructive CRT):
+N = Π n_i; x = Σ a_i * N_i * inv(N_i mod n_i) (mod N), where N_i = N / n_i.
+*/
+
+class CRT {
+    // Solve CRT for pairwise coprime moduli. residues[] and mods[] same length
+    public static long crtCombine(long[] residues, long[] mods){
+        int k = residues.length;
+        long N = 1;
+        for(long m: mods) N *= m;
+        long x = 0;
+        for(int i=0;i<k;i++){
+            long ai = Math.floorMod(residues[i], mods[i]);
+            long Ni = N / mods[i];
+            long inv = Euclid.modInverse(Ni, mods[i]);
+            if(inv == -1) throw new ArithmeticException("Moduli not coprime or inverse missing");
+            x = Math.floorMod(x + Math.floorMod(ai * Ni % N) * inv, N);
+        }
+        return Math.floorMod(x, N);
+    }
+
+    // operations via CRT: given x and y (as residues arrays) perform op and return combined result modulo N
+    public static long crtOperate(long[] aResidues, long[] bResidues, long[] mods, String op){
+        int k = mods.length;
+        long[] res = new long[k];
+        for(int i=0;i<k;i++){
+            long ar = Math.floorMod(aResidues[i], mods[i]);
+            long br = Math.floorMod(bResidues[i], mods[i]);
+            switch(op){
+                case "+": res[i] = Math.floorMod(ar + br, mods[i]); break;
+                case "-": res[i] = Math.floorMod(ar - br, mods[i]); break;
+                case "*": res[i] = Math.floorMod(ar * br, mods[i]); break;
+                case "/": {
+                    long inv = Euclid.modInverse(br, mods[i]);
+                    if(inv == -1) throw new ArithmeticException("Division undefined mod " + mods[i]);
+                    res[i] = Math.floorMod(ar * inv, mods[i]);
+                    break;
+                }
+                default: throw new IllegalArgumentException("unknown op");
+            }
+        }
+        return crtCombine(res, mods);
+    }
+
+    // demo
+    public static void main(String[] args){
+        long[] mods = {3,5,7};
+        long[] aResidues = {2,3,2}; // x ≡ 2 (mod3), 3(mod5),2(mod7)
+        long x = crtCombine(aResidues, mods);
+        System.out.println("CRT combine => x = " + x + " (mod " + (3*5*7) + ")");
+
+        long[] bResidues = {1,4,3};
+        long sum = crtOperate(aResidues, bResidues, mods, "+");
+        System.out.println("CRT sum combined = " + sum);
+    }
+}
+
+// ---------------------------
+// 3) Caesar Cipher
+// ---------------------------
+/*
+Explanation: shift each letter by key k: C = (P + k) mod 26. Table: mapping A..Z -> A+k..Z+k (wrap).
+*/
+
+class Caesar {
+    public static String encrypt(String pt, int k){
+        StringBuilder sb = new StringBuilder();
+        k = Math.floorMod(k,26);
+        for(char c: pt.toCharArray()){
+            if(Character.isUpperCase(c)) sb.append((char)('A' + (c - 'A' + k) % 26));
+            else if(Character.isLowerCase(c)) sb.append((char)('a' + (c - 'a' + k) % 26));
+            else sb.append(c);
+        }
+        return sb.toString();
+    }
+    public static String decrypt(String ct, int k){ return encrypt(ct, -k); }
+    public static void main(String[] args){
+        System.out.println(encrypt("Attack at dawn!",3));
+        System.out.println(decrypt("Dwwdfn dw gdzq!",3));
+    }
+}
+
+// ---------------------------
+// 4) Monoalphabetic substitution
+// ---------------------------
+/*
+Explanation: substitution using a permutation of the alphabet. Security poor if permutation static.
+*/
+
+class MonoSub {
+    public static String transform(String text, String fromAlpha, String toAlpha){
+        StringBuilder sb = new StringBuilder();
+        for(char ch: text.toCharArray()){
+            boolean upper = Character.isUpperCase(ch);
+            char c = Character.toLowerCase(ch);
+            int idx = fromAlpha.indexOf(c);
+            if(idx >= 0){
+                char mapped = toAlpha.charAt(idx);
+                sb.append(upper?Character.toUpperCase(mapped):mapped);
+            } else sb.append(ch);
+        }
+        return sb.toString();
+    }
+    public static void main(String[] args){
+        String alpha = "abcdefghijklmnopqrstuvwxyz";
+        String key = "phqgiumeaylnofdxjkrcvstzwb"; // example permutation
+        String pt = "hello monoalphabetic";
+        String ct = transform(pt, alpha, key);
+        System.out.println(ct);
+        System.out.println(transform(ct, key, alpha));
+    }
+}
+
+// ---------------------------
+// 5) Rail Fence (transposition)
+// ---------------------------
+/*
+Explanation: write plaintext in zig-zag on 'rails' and read row-by-row. Example rails=3.
+*/
+
+class RailFence {
+    public static String encrypt(String pt, int rails){
+        if(rails<=1) return pt;
+        StringBuilder[] rows = new StringBuilder[rails];
+        for(int i=0;i<rails;i++) rows[i]=new StringBuilder();
+        int r=0, dir=1;
+        for(char c: pt.toCharArray()){
+            rows[r].append(c);
+            r += dir;
+            if(r==rails-1 || r==0) dir *= -1;
+        }
+        StringBuilder ct = new StringBuilder();
+        for(StringBuilder sb: rows) ct.append(sb);
+        return ct.toString();
+    }
+    public static String decrypt(String ct, int rails){
+        if(rails<=1) return ct;
+        int n = ct.length();
+        boolean[] mark = new boolean[n];
+        int r=0, dir=1;
+        for(int i=0;i<n;i++){
+            mark[i] = (r>=0 && r<rails);
+            r += dir;
+            if(r==rails-1 || r==0) dir *= -1;
+        }
+        // simpler approach: reconstruct matrix pattern indexes
+        int[] pos = new int[n];
+        int idx=0;
+        r=0; dir=1;
+        for(int i=0;i<n;i++){
+            pos[i] = r;
+            r += dir;
+            if(r==rails-1 || r==0) dir *= -1;
+        }
+        // collect by rows
+        StringBuilder[] rows = new StringBuilder[rails];
+        for(int i=0;i<rails;i++) rows[i]=new StringBuilder();
+        int p=0;
+        for(int row=0;row<rails;row++){
+            for(int i=0;i<n;i++) if(pos[i]==row) rows[row].append(ct.charAt(p++));
+        }
+        // read zigzag
+        StringBuilder pt = new StringBuilder();
+        int[] idxRow = new int[rails];
+        for(int i=0;i<n;i++){
+            int row = pos[i];
+            pt.append(rows[row].charAt(idxRow[row]++));
+        }
+        return pt.toString();
+    }
+    public static void main(String[] args){
+        String pt = "WEAREDISCOVEREDFLEEATONCE";
+        String ct = encrypt(pt,3);
+        System.out.println(ct);
+        System.out.println(decrypt(ct,3));
+    }
+}
+
+// ---------------------------
+// 6) Playfair Cipher
+// ---------------------------
+/*
+Explanation: digraph substitution using 5x5 key square (I/J merged). Rules: same row -> replace with letters to right; same column -> below; rectangle -> swap columns. Prepare plaintext in digraphs with filler 'X'.
+*/
+
+class Playfair {
+    private char[][] square = new char[5][5];
+    private int[] pos = new int[26];
+    public Playfair(String key){
+        key = key.toLowerCase().replaceAll("[^a-z]","").replace('j','i');
+        boolean[] used = new boolean[26];
+        StringBuilder sb = new StringBuilder();
+        for(char c: key.toCharArray()){
+            int idx = c - 'a';
+            if(!used[idx]){ used[idx]=true; sb.append(c); }
+        }
+        for(char c='a'; c<='z'; c++){
+            if(c=='j') continue;
+            if(!used[c-'a']) sb.append(c);
+        }
+        String full = sb.toString();
+        for(int i=0;i<25;i++){
+            square[i/5][i%5] = full.charAt(i);
+            pos[full.charAt(i)-'a'] = i;
+        }
+    }
+    private String prepare(String pt){
+        pt = pt.toLowerCase().replaceAll("[^a-z]","").replace('j','i');
+        StringBuilder out = new StringBuilder();
+        for(int i=0;i<pt.length();i++){
+            char a = pt.charAt(i);
+            char b = (i+1<pt.length())?pt.charAt(i+1):0;
+            if(b!=0 && a==b){ out.append(a).append('x'); }
+            else if(b==0){ out.append(a).append('x'); }
+            else{ out.append(a).append(b); i++; }
+        }
+        if(out.length()%2==1) out.append('x');
+        return out.toString();
+    }
+    public String encrypt(String pt){
+        String prepared = prepare(pt);
+        StringBuilder ct = new StringBuilder();
+        for(int i=0;i<prepared.length();i+=2){
+            char a = prepared.charAt(i), b = prepared.charAt(i+1);
+            int pa = pos[a-'a'], pb = pos[b-'a'];
+            int ra = pa/5, ca = pa%5, rb = pb/5, cb = pb%5;
+            if(ra==rb){
+                ct.append(square[ra][(ca+1)%5]);
+                ct.append(square[rb][(cb+1)%5]);
+            } else if(ca==cb){
+                ct.append(square[(ra+1)%5][ca]);
+                ct.append(square[(rb+1)%5][cb]);
+            } else {
+                ct.append(square[ra][cb]);
+                ct.append(square[rb][ca]);
+            }
+        }
+        return ct.toString().toUpperCase();
+    }
+    public static void main(String[] args){
+        Playfair p = new Playfair("playfair example");
+        System.out.println(p.encrypt("Hide the gold in the tree stump"));
+    }
+}
+
+// ---------------------------
+// 7) Hill Cipher (2x2)
+// ---------------------------
+/*
+Explanation: treat digraphs as vectors v (mod 26) and encrypt C = K * v (mod26). Key K must be invertible mod26 (det coprime with 26). For decryption compute K^{-1} mod26.
+Formula: C = K * P (mod26)
+*/
+
+class Hill2x2 {
+    static int mod = 26;
+    static int[][] mul(int[][] A, int[][] B){
+        int[][] C = new int[2][1];
+        for(int i=0;i<2;i++) for(int j=0;j<1;j++){
+            int sum=0;
+            for(int k=0;k<2;k++) sum += A[i][k]*B[k][j];
+            C[i][j]= Math.floorMod(sum, mod);
+        }
+        return C;
+    }
+    static int det(int[][] K){ return Math.floorMod(K[0][0]*K[1][1] - K[0][1]*K[1][0], mod); }
+    static int invDet(int d){ return (int)Euclid.modInverse(d, mod); }
+    static int[][] invKey(int[][] K){
+        int d = det(K);
+        int invd = invDet(d);
+        int[][] adj = {{K[1][1], -K[0][1]}, {-K[1][0], K[0][0]}};
+        int[][] res = new int[2][2];
+        for(int i=0;i<2;i++) for(int j=0;j<2;j++) res[i][j] = Math.floorMod(adj[i][j]*invd, mod);
+        return res;
+    }
+    public static String encrypt(String pt, int[][] K){
+        pt = pt.toLowerCase().replaceAll("[^a-z]", "");
+        if(pt.length()%2==1) pt += 'x';
+        StringBuilder ct = new StringBuilder();
+        for(int i=0;i<pt.length();i+=2){
+            int[][] v = {{pt.charAt(i)-'a'},{pt.charAt(i+1)-'a'}};
+            int[][] c = mul(K, v);
+            ct.append((char)('A' + c[0][0]));
+            ct.append((char)('A' + c[1][0]));
+        }
+        return ct.toString();
+    }
+    public static void main(String[] args){
+        int[][] K = {{3,3},{2,5}}; // example invertible mod26 (det=9)
+        System.out.println(encrypt("helpme", K));
+    }
+}
+
+// ---------------------------
+// 8) Vigenere Cipher
+// ---------------------------
+/*
+Explanation: polyalphabetic cipher with repeating key: C_i = (P_i + K_i) mod26. Decrypt subtract key.
+*/
+
+class Vigenere {
+    public static String encrypt(String pt, String key){
+        StringBuilder sb = new StringBuilder();
+        key = key.toLowerCase();
+        int ki=0;
+        for(char c: pt.toCharArray()){
+            if(Character.isLetter(c)){
+                boolean upper = Character.isUpperCase(c);
+                int base = upper? 'A' : 'a';
+                int shift = key.charAt(ki%key.length()) - 'a';
+                sb.append((char)(base + (c - base + shift)%26));
+                ki++;
+            } else sb.append(c);
+        }
+        return sb.toString();
+    }
+    public static String decrypt(String ct, String key){
+        StringBuilder sb = new StringBuilder();
+        key = key.toLowerCase(); int ki=0;
+        for(char c: ct.toCharArray()){
+            if(Character.isLetter(c)){
+                boolean upper = Character.isUpperCase(c);
+                int base = upper? 'A' : 'a';
+                int shift = key.charAt(ki%key.length()) - 'a';
+                sb.append((char)(base + Math.floorMod(c - base - shift, 26)));
+                ki++;
+            } else sb.append(c);
+        }
+        return sb.toString();
+    }
+    public static void main(String[] args){
+        String k = "KEY";
+        String pt = "attack at dawn";
+        String ct = encrypt(pt, k);
+        System.out.println(ct);
+        System.out.println(decrypt(ct, k));
+    }
+}
+
+// ---------------------------
+// 9) Vernam / One-Time Pad
+// ---------------------------
+/*
+Explanation: Vernam (one-time-pad) XORs plaintext with truly random key of same length: C = P XOR K. Perfect secrecy if key random & used once.
+*/
+
+class Vernam {
+    public static byte[] xorBytes(byte[] a, byte[] b){
+        byte[] c = new byte[a.length];
+        for(int i=0;i<a.length;i++) c[i] = (byte)(a[i]^b[i]);
+        return c;
+    }
+    public static void main(String[] args){
+        String pt = "hello";
+        byte[] p = pt.getBytes();
+        byte[] key = new byte[p.length];
+        java.util.Random rnd = new java.util.Random(0); // deterministic for demo; DON'T use fixed seed in real OTP
+        rnd.nextBytes(key);
+        byte[] ct = xorBytes(p,key);
+        byte[] dec = xorBytes(ct,key);
+        System.out.println(new String(ct));
+        System.out.println(new String(dec));
+    }
+}
+
+// ---------------------------
+// 10) Diffie-Hellman with Sockets (demo)
+// ---------------------------
+/*
+Explanation: DH: public prime p and generator g. Each party picks private a, computes A = g^a mod p. Shared secret s = A^b mod p = g^{ab} mod p.
+Below: small demo server/client exchange numeric public values over TCP sockets and compute shared secret. Educational only.
+*/
+
+import java.net.*;
+import java.io.*;
+import java.math.BigInteger;
+
+class DiffieHellmanSocket {
+    // simple server (run separately) and client classes inside for demo
+    public static class DHServer {
+        public static void main(String[] args) throws Exception{
+            int port = 5000;
+            ServerSocket ss = new ServerSocket(port);
+            System.out.println("DH Server listening on " + port);
+            Socket s = ss.accept();
+            DataInputStream in = new DataInputStream(s.getInputStream());
+            DataOutputStream out = new DataOutputStream(s.getOutputStream());
+
+            // agree on p and g (small example)
+            BigInteger p = new BigInteger("208351617316091241234326746312124448251235562226470491514186331217050270460481");
+            BigInteger g = BigInteger.valueOf(5);
+            out.writeUTF(p.toString());
+            out.writeUTF(g.toString());
+            out.flush();
+
+            // receive A
+            String Astr = in.readUTF();
+            BigInteger A = new BigInteger(Astr);
+            BigInteger b = new BigInteger(128, new java.security.SecureRandom());
+            BigInteger B = g.modPow(b, p);
+            out.writeUTF(B.toString());
+            out.flush();
+
+            BigInteger shared = A.modPow(b, p);
+            System.out.println("Shared secret computed (server): " + shared.toString().substring(0,20) + "...");
+
+            s.close(); ss.close();
+        }
+    }
+
+    public static class DHClient {
+        public static void main(String[] args) throws Exception{
+            String host = "localhost"; int port = 5000;
+            Socket s = new Socket(host, port);
+            DataInputStream in = new DataInputStream(s.getInputStream());
+            DataOutputStream out = new DataOutputStream(s.getOutputStream());
+
+            BigInteger p = new BigInteger(in.readUTF());
+            BigInteger g = new BigInteger(in.readUTF());
+            BigInteger a = new BigInteger(128, new java.security.SecureRandom());
+            BigInteger A = g.modPow(a, p);
+            out.writeUTF(A.toString()); out.flush();
+            String Bstr = in.readUTF();
+            BigInteger B = new BigInteger(Bstr);
+            BigInteger shared = B.modPow(a, p);
+            System.out.println("Shared secret computed (client): " + shared.toString().substring(0,20) + "...");
+            s.close();
+        }
+    }
+}
+
+// ---------------------------
+// 11) RSA with Sockets (demo)
+// ---------------------------
+/*
+Explanation: RSA keypair (n=p*q, e, d) with encryption C = M^e mod n, decryption M = C^d mod n. Here we demonstrate generating small keys and exchanging public key via sockets, then encrypting a short message.
+*/
+
+class RSASocketDemo {
+    public static class RSAServer {
+        public static void main(String[] args) throws Exception{
+            ServerSocket ss = new ServerSocket(6000);
+            System.out.println("RSA Server listening on 6000");
+            Socket s = ss.accept();
+            DataInputStream in = new DataInputStream(s.getInputStream());
+            DataOutputStream out = new DataOutputStream(s.getOutputStream());
+
+            // generate small RSA key (educational)
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(1024);
+            java.security.KeyPair kp = kpg.generateKeyPair();
+            java.security.interfaces.RSAPrivateCrtKey priv = (java.security.interfaces.RSAPrivateCrtKey) kp.getPrivate();
+            
